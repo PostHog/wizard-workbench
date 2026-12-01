@@ -55,6 +55,12 @@ def subscribe(request, plan_slug):
                     },
                     allow_promotion_codes=True,
                 )
+                client = settings.POSTHOG_MW_CLIENT
+                if client:
+                    client.capture('checkout_started', properties={
+                        'plan_slug': plan.slug,
+                        'billing_interval': plan.interval,
+                    })
                 return redirect(checkout_session.url)
             except Exception as e:
                 messages.error(request, f'Payment error: {str(e)}')
@@ -70,6 +76,13 @@ def subscribe(request, plan_slug):
                 current_period_end=now + timedelta(days=30 if plan.interval == 'month' else 365),
                 stripe_subscription_id=f'sub_demo_{uuid.uuid4().hex[:12]}',
             )
+            client = settings.POSTHOG_MW_CLIENT
+            if client:
+                client.capture('subscription_started', properties={
+                    'plan_slug': plan.slug,
+                    'billing_interval': plan.interval,
+                    'billing_mode': 'demo',
+                })
             messages.success(request, f'Successfully subscribed to {plan.name}! (Demo mode)')
             return redirect('dashboard:index')
 
@@ -130,6 +143,12 @@ def change_plan(request, plan_slug):
                 )
                 subscription.plan = plan
                 subscription.save()
+                client = settings.POSTHOG_MW_CLIENT
+                if client:
+                    client.capture('subscription_plan_changed', properties={
+                        'plan_slug': plan.slug,
+                        'billing_mode': 'stripe',
+                    })
                 messages.success(request, f'Plan changed to {plan.name}.')
             except Exception as e:
                 messages.error(request, f'Error changing plan: {str(e)}')
@@ -137,6 +156,12 @@ def change_plan(request, plan_slug):
             # Demo mode
             subscription.plan = plan
             subscription.save()
+            client = settings.POSTHOG_MW_CLIENT
+            if client:
+                client.capture('subscription_plan_changed', properties={
+                    'plan_slug': plan.slug,
+                    'billing_mode': 'demo',
+                })
             messages.success(request, f'Plan changed to {plan.name}. (Demo mode)')
 
         return redirect('billing:manage')
@@ -171,6 +196,13 @@ def cancel(request):
         subscription.status = 'canceled'
         subscription.canceled_at = timezone.now()
         subscription.save()
+        client = settings.POSTHOG_MW_CLIENT
+        if client:
+            client.capture('subscription_canceled', properties={
+                'billing_mode': (
+                    'demo' if subscription.stripe_subscription_id.startswith('sub_demo_') else 'stripe'
+                ),
+            })
         messages.success(request, 'Subscription canceled. You will have access until the end of your billing period.')
         return redirect('billing:manage')
 

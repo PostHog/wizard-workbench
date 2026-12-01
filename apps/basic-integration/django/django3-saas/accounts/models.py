@@ -1,6 +1,11 @@
 from hashlib import md5
+
+from django.conf import settings
 from django.contrib.auth.models import AbstractUser
+from django.contrib.auth.signals import user_logged_in
+from django.dispatch import receiver
 from django.db import models
+from posthog import identify_context
 
 
 class User(AbstractUser):
@@ -29,3 +34,26 @@ class User(AbstractUser):
 
     def is_email_verified(self):
         return self.email_verified_at is not None
+
+
+@receiver(user_logged_in)
+def identify_posthog_user(sender, request, user, **kwargs):
+    """Identify the active PostHog request context after Django authenticates a user."""
+    if user is None or user.pk is None:
+        return
+
+    user_id = str(user.pk)
+    identify_context(user_id)
+
+    client = settings.POSTHOG_MW_CLIENT
+    if client:
+        client.set(
+            distinct_id=user_id,
+            properties={
+                'email': user.email,
+                'username': user.username,
+                'company_name': user.company_name,
+                'is_staff': user.is_staff,
+                'email_verified': user.is_email_verified(),
+            },
+        )

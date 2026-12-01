@@ -1,10 +1,16 @@
+import logging
+
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
+from django.conf import settings
 from django.contrib import messages
 from django.utils import timezone
 from datetime import timedelta
 from .models import Project, ActivityLog
 from .forms import ProjectForm
+
+
+posthog_log = logging.getLogger('posthog_export')
 
 
 @login_required
@@ -60,6 +66,16 @@ def create_project(request):
                 description=f'Created project: {project.name}'
             )
 
+            client = settings.POSTHOG_MW_CLIENT
+            if client:
+                client.capture('project_created')
+
+            if settings.POSTHOG_LOGGER_PROVIDER:
+                posthog_log.info(
+                    'project created',
+                    extra={'event': 'project_created', 'outcome': 'success'},
+                )
+
             messages.success(request, 'Project created.')
             return redirect('dashboard:projects')
     else:
@@ -83,6 +99,16 @@ def edit_project(request, pk):
                 description=f'Updated project: {project.name}'
             )
 
+            client = settings.POSTHOG_MW_CLIENT
+            if client:
+                client.capture('project_updated')
+
+            if settings.POSTHOG_LOGGER_PROVIDER:
+                posthog_log.info(
+                    'project updated',
+                    extra={'event': 'project_updated', 'outcome': 'success'},
+                )
+
             messages.success(request, 'Project updated.')
             return redirect('dashboard:projects')
     else:
@@ -104,6 +130,16 @@ def delete_project(request, pk):
             action='project_deleted',
             description=f'Deleted project: {name}'
         )
+
+        client = settings.POSTHOG_MW_CLIENT
+        if client:
+            client.capture('project_deleted')
+
+        if settings.POSTHOG_LOGGER_PROVIDER:
+            posthog_log.info(
+                'project deleted',
+                extra={'event': 'project_deleted', 'outcome': 'success'},
+            )
 
         messages.success(request, 'Project deleted.')
         return redirect('dashboard:projects')

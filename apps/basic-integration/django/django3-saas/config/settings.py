@@ -1,6 +1,10 @@
+import atexit
+import logging
 import os
 from pathlib import Path
+
 from dotenv import load_dotenv
+from posthog import Posthog
 
 load_dotenv()
 
@@ -9,6 +13,59 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-dev-key-change-in-production')
 
 DEBUG = os.environ.get('DEBUG', 'True').lower() in ('true', '1', 'yes')
+
+logger = logging.getLogger(__name__)
+
+POSTHOG_PROJECT_TOKEN = os.environ.get('POSTHOG_PROJECT_TOKEN')
+POSTHOG_HOST = os.environ.get('POSTHOG_HOST')
+
+_posthog_token = (POSTHOG_PROJECT_TOKEN or '').strip()
+_posthog_host = (POSTHOG_HOST or '').strip()
+if _posthog_token and _posthog_host:
+    POSTHOG_MW_CLIENT = Posthog(
+        _posthog_token,
+        host=_posthog_host,
+        enable_exception_autocapture=True,
+        debug=DEBUG,
+    )
+    atexit.register(POSTHOG_MW_CLIENT.shutdown)
+
+    from opentelemetry._logs import set_logger_provider
+    from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+    from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+    from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+
+    POSTHOG_LOGGER_PROVIDER = LoggerProvider()
+    set_logger_provider(POSTHOG_LOGGER_PROVIDER)
+    POSTHOG_LOGGER_PROVIDER.add_log_record_processor(
+        BatchLogRecordProcessor(
+            OTLPLogExporter(
+                endpoint=f'{_posthog_host.rstrip("/")}/i/v1/logs',
+                headers={'Authorization': f'Bearer {_posthog_token}'},
+                timeout=3,
+            )
+        )
+    )
+    posthog_log_handler = LoggingHandler(logger_provider=POSTHOG_LOGGER_PROVIDER)
+    posthog_log_handler.setLevel(logging.INFO)
+    posthog_log_logger = logging.getLogger('posthog_export')
+    posthog_log_logger.setLevel(logging.INFO)
+    posthog_log_logger.propagate = False
+    posthog_log_logger.addHandler(posthog_log_handler)
+    atexit.register(POSTHOG_LOGGER_PROVIDER.shutdown)
+else:
+    POSTHOG_MW_CLIENT = None
+    POSTHOG_LOGGER_PROVIDER = None
+    if DEBUG:
+        missing_posthog_setting = (
+            'POSTHOG_PROJECT_TOKEN' if not _posthog_token else 'POSTHOG_HOST'
+        )
+        logger.warning(
+            '%s variable required by PostHog is missing or un-configured, '
+            'this causes events to be silently missed. This error stops appearing once %s is configured',
+            missing_posthog_setting,
+            missing_posthog_setting,
+        )
 
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')]
 
@@ -35,6 +92,12 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
+
+if POSTHOG_MW_CLIENT is not None:
+    MIDDLEWARE.insert(
+        MIDDLEWARE.index('django.contrib.auth.middleware.AuthenticationMiddleware') + 1,
+        'posthog.integrations.django.PosthogContextMiddleware',
+    )
 
 ROOT_URLCONF = 'config.urls'
 
