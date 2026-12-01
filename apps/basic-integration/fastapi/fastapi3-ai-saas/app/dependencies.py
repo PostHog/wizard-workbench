@@ -1,8 +1,10 @@
 """Authentication dependencies for FastAPI."""
 
+import logging
 from typing import Annotated, Optional
 
-from fastapi import Cookie, Depends, HTTPException, status
+from fastapi import Cookie, Depends, HTTPException, Request, status
+from posthog import identify_context
 from itsdangerous import BadSignature, URLSafeSerializer
 from sqlalchemy.orm import Session
 
@@ -10,8 +12,28 @@ from app.config import get_settings
 from app.database import get_db
 from app.models import User
 
+logger = logging.getLogger(__name__)
 settings = get_settings()
 serializer = URLSafeSerializer(settings.secret_key)
+
+
+def identify_user(
+    request: Request, user: User, *, set_person_properties: bool = False
+) -> None:
+    """Bind the authenticated user to the active ASGI request context."""
+    posthog_client = getattr(request.app.state, "posthog", None)
+    if posthog_client is None:
+        return
+
+    try:
+        identify_context(str(user.id))
+        if set_person_properties:
+            posthog_client.set(
+                distinct_id=str(user.id),
+                properties={"email": user.email, "credits": user.credits},
+            )
+    except Exception:
+        logger.exception("Unable to identify the authenticated user in PostHog")
 
 
 def get_session_user_id(session_token: Annotated[Optional[str], Cookie()] = None) -> Optional[int]:
@@ -26,13 +48,18 @@ def get_session_user_id(session_token: Annotated[Optional[str], Cookie()] = None
 
 
 def get_current_user(
+    request: Request,
     db: Annotated[Session, Depends(get_db)],
     user_id: Annotated[Optional[int], Depends(get_session_user_id)],
 ) -> Optional[User]:
-    """Get the current authenticated user, or None if not authenticated."""
+    """Get the current authenticated user and identify the request context."""
     if user_id is None:
         return None
-    return User.get_by_id(db, user_id)
+
+    user = User.get_by_id(db, user_id)
+    if user is not None:
+        identify_user(request, user)
+    return user
 
 
 def require_auth(
