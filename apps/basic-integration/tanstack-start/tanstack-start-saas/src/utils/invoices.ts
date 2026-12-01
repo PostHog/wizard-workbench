@@ -1,5 +1,6 @@
 import { createServerFn } from '@tanstack/react-start'
 import { notFound } from '@tanstack/react-router'
+import { getPostHogLogClient } from '~/utils/posthog-logs-server'
 
 export type Invoice = {
   id: number
@@ -130,7 +131,11 @@ export const createInvoiceFn = createServerFn({ method: 'POST' })
   )
   .handler(async ({ data }) => {
     console.info('Creating invoice...', data)
-    return createInvoice(data)
+    const invoice = createInvoice(data)
+    getPostHogLogClient()?.logger.info('invoice_created', {
+      source: 'server_function',
+    })
+    return invoice
   })
 
 export const markInvoicePaid = createServerFn({ method: 'POST' })
@@ -145,5 +150,8 @@ export const markInvoicePaid = createServerFn({ method: 'POST' })
     if (!invoice) {
       throw new Error('Invoice not found')
     }
+    getPostHogLogClient()?.logger.info('invoice_marked_paid', {
+      source: 'server_function',
+    })
     return invoice
   })
