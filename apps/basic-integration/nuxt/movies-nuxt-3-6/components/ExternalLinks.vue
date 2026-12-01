@@ -4,6 +4,12 @@ import type { ExternalIds } from '~/types'
 defineProps<{
   links: ExternalIds
 }>()
+
+const { $posthog } = useNuxtApp()
+
+function followExternalLink(destination: string) {
+  $posthog?.capture('external_link_followed', { destination })
+}
 </script>
 
 <template>
@@ -15,6 +21,7 @@ defineProps<{
       aria-label="Link to Twitter account"
       rel="noopener"
       n-link
+      @click="followExternalLink('twitter')"
     >
       <div i-simple-icons:twitter />
     </a>
@@ -25,6 +32,7 @@ defineProps<{
       aria-label="Link to Facebook account"
       rel="noopener"
       n-link
+      @click="followExternalLink('facebook')"
     >
       <div i-simple-icons:facebook />
     </a>
@@ -35,6 +43,7 @@ defineProps<{
       aria-label="Link to Instagram account"
       rel="noopener"
       n-link
+      @click="followExternalLink('instagram')"
     >
       <div i-simple-icons:instagram />
     </a>
@@ -45,6 +54,7 @@ defineProps<{
       aria-label="Link to IMDb account"
       rel="noopener"
       n-link
+      @click="followExternalLink('imdb')"
     >
       <div i-cib:imdb />
     </a>
@@ -55,6 +65,7 @@ defineProps<{
       aria-label="Link to GitHub account"
       rel="noopener"
       n-link
+      @click="followExternalLink('github')"
     >
       <div i-simple-icons:github />
     </a>
@@ -65,6 +76,7 @@ defineProps<{
       aria-label="Link to LinkedIn account"
       rel="noopener"
       n-link
+      @click="followExternalLink('linkedin')"
     >
       <div i-simple-icons:linkedin />
     </a>
@@ -74,6 +86,7 @@ defineProps<{
       aria-label="Link to Email"
       rel="noopener" scale-120
       n-link
+      @click="followExternalLink('email')"
     >
       <div i-ph-envelope-simple />
     </a>
@@ -83,6 +96,7 @@ defineProps<{
       aria-label="Link to Homepage"
       rel="noopener" scale-120
       n-link
+      @click="followExternalLink('homepage')"
     >
       <div i-ph-link-simple />
     </a>

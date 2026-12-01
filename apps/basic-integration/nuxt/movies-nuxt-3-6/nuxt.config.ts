@@ -1,4 +1,15 @@
 const isDev = process.env.NODE_ENV === 'development'
+const rawPosthogToken = process.env.NUXT_PUBLIC_POSTHOG_PROJECT_TOKEN
+const posthogToken = rawPosthogToken?.trim() ? rawPosthogToken.trim() : undefined
+const rawPosthogHost = process.env.NUXT_PUBLIC_POSTHOG_HOST
+const posthogHost = rawPosthogHost?.trim() ? rawPosthogHost.trim() : undefined
+
+if ((!posthogToken || !posthogHost) && process.env.NODE_ENV !== 'production') {
+  const missingVariable = !posthogToken
+    ? 'NUXT_PUBLIC_POSTHOG_PROJECT_TOKEN'
+    : 'NUXT_PUBLIC_POSTHOG_HOST'
+  console.warn(`${missingVariable} variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once ${missingVariable} is configured`)
+}
 
 // const apiBaseUrl = 'http://localhost:3001'
 const apiBaseUrl = 'https://movies-proxy.vercel.app'
@@ -21,6 +32,11 @@ export default defineNuxtConfig({
   runtimeConfig: {
     public: {
       apiBaseUrl,
+      posthog: {
+        publicKey: posthogToken,
+        host: posthogHost,
+        defaults: '2025-05-24',
+      },
     },
   },
   devtools: {
