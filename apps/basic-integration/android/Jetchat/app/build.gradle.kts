@@ -17,6 +17,19 @@
 
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
+fun postHogValue(name: String): String? =
+    System.getenv(name)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: project.file(".env").takeIf { it.exists() }?.useLines { lines ->
+            lines.map(String::trim)
+                .firstOrNull { it.startsWith("$name=") }
+                ?.substringAfter("=")
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        }
+
+val postHogProjectToken = postHogValue("POSTHOG_PROJECT_TOKEN")
+val postHogHost = postHogValue("POSTHOG_HOST")
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose)
@@ -33,6 +46,17 @@ android {
         versionCode = 1
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField(
+            "String",
+            "POSTHOG_PROJECT_TOKEN",
+            postHogProjectToken?.let { "\"$it\"" } ?: "null",
+        )
+        buildConfigField(
+            "String",
+            "POSTHOG_HOST",
+            postHogHost?.let { "\"$it\"" } ?: "null",
+        )
 
         vectorDrawables.useSupportLibrary = true
     }
@@ -75,6 +99,7 @@ android {
     }
 
     buildFeatures {
+        buildConfig = true
         compose = true
         viewBinding = true
     }
@@ -88,6 +113,8 @@ android {
 }
 
 dependencies {
+    implementation("com.posthog:posthog-android:4.+")
+
     val composeBom = platform(libs.androidx.compose.bom)
     implementation(composeBom)
     androidTestImplementation(composeBom)
