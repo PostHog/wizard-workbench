@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import type { Route } from "./+types/countries";
 import { useState } from "react";
+import { usePostHog } from "@posthog/react";
 import { useAuth } from "~/context/AuthContext";
 import { claimCountry, likeCountry, visitCountry } from "~/lib/utils/auth";
 
@@ -35,6 +36,7 @@ export async function clientLoader() {
 
 export default function Countries({ loaderData }: Route.ComponentProps) {
   const { user } = useAuth();
+  const posthog = usePostHog();
   const [search, setSearch] = useState<string>("");
   const [region, setRegion] = useState<string>("");
 
@@ -137,6 +139,10 @@ export default function Countries({ loaderData }: Route.ComponentProps) {
                   <div className="flex gap-2 mt-3">
                     <button
                       onClick={() => {
+                        posthog?.capture('country_claim_toggled', {
+                          country: countryName,
+                          action: isClaimed ? 'released' : 'claimed',
+                        });
                         claimCountry(countryName);
                         window.location.reload();
                       }}
@@ -150,6 +156,10 @@ export default function Countries({ loaderData }: Route.ComponentProps) {
                     </button>
                     <button
                       onClick={() => {
+                        posthog?.capture('country_like_toggled', {
+                          country: countryName,
+                          action: isLiked ? 'unliked' : 'liked',
+                        });
                         likeCountry(countryName);
                         window.location.reload();
                       }}
@@ -163,6 +173,7 @@ export default function Countries({ loaderData }: Route.ComponentProps) {
                     </button>
                     <button
                       onClick={() => {
+                        posthog?.capture('country_visit_recorded', { country: countryName });
                         visitCountry(countryName);
                         window.location.reload();
                       }}
