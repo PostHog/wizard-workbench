@@ -10,6 +10,7 @@ import Comments
 import DesignSystem
 import Domain
 import Feed
+import PostHog
 import Settings
 import Shared
 import SwiftUI
@@ -81,8 +82,10 @@ struct MainContentView: View {
                                 currentUsername: sessionService.username,
                                 onLogin: { username, password in
                                     _ = try await sessionService.authenticate(username: username, password: password)
+                                    PostHogSDK.shared.capture("login_succeeded")
                                 },
                                 onLogout: {
+                                    PostHogSDK.shared.capture("logout_completed")
                                     sessionService.unauthenticate()
                                 },
                                 onShowOnboarding: {
@@ -103,8 +106,10 @@ struct MainContentView: View {
                 currentUsername: sessionService.username,
                 onLogin: { username, password in
                     _ = try await sessionService.authenticate(username: username, password: password)
+                    PostHogSDK.shared.capture("login_succeeded")
                 },
                 onLogout: {
+                    PostHogSDK.shared.capture("logout_completed")
                     sessionService.unauthenticate()
                 },
                 textSize: settingsViewModel.textSize
@@ -119,8 +124,10 @@ struct MainContentView: View {
                 currentUsername: sessionService.username,
                 onLogin: { username, password in
                     _ = try await sessionService.authenticate(username: username, password: password)
+                    PostHogSDK.shared.capture("login_succeeded")
                 },
                 onLogout: {
+                    PostHogSDK.shared.capture("logout_completed")
                     sessionService.unauthenticate()
                 },
                 onShowOnboarding: {
@@ -133,6 +140,7 @@ struct MainContentView: View {
         .sheet(isPresented: $showOnboarding) {
             onboardingCoordinator
                 .makeOnboardingView {
+                    PostHogSDK.shared.capture("onboarding_dismissed")
                     showOnboarding = false
                 }
                 .textScaling(for: settingsViewModel.textSize)
