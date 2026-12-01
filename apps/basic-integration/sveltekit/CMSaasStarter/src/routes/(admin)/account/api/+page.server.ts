@@ -1,5 +1,6 @@
 import { fail, redirect } from "@sveltejs/kit"
 import { sendAdminEmail, sendUserEmail } from "$lib/mailer"
+import { getPostHogClient } from "$lib/server/posthog"
 import { WebsiteBaseUrl } from "../../../../config"
 
 export const actions = {
@@ -26,6 +27,16 @@ export const actions = {
     if (error) {
       console.error("Error updating subscription status", error)
       return fail(500, { message: "Failed to update subscription status" })
+    }
+
+    const posthog = getPostHogClient()
+    if (posthog) {
+      posthog.capture({
+        distinctId: session.user.id,
+        event: "email_subscription_updated",
+        properties: { unsubscribed: newUnsubscribedStatus },
+      })
+      await posthog.flush().catch(() => {})
     }
 
     return {
@@ -69,6 +80,15 @@ export const actions = {
         errorMessage: "Unknown error. If this persists please contact us.",
         email,
       })
+    }
+
+    const posthog = getPostHogClient()
+    if (posthog) {
+      posthog.capture({
+        distinctId: session.user.id,
+        event: "email_change_requested",
+      })
+      await posthog.flush().catch(() => {})
     }
 
     return {
@@ -172,6 +192,12 @@ export const actions = {
       })
     }
 
+    const posthog = getPostHogClient()
+    if (posthog && user?.id) {
+      posthog.capture({ distinctId: user.id, event: "password_updated" })
+      await posthog.flush().catch(() => {})
+    }
+
     return {
       newPassword1,
       newPassword2,
@@ -219,6 +245,12 @@ export const actions = {
         errorMessage: "Unknown error. If this persists please contact us.",
         currentPassword,
       })
+    }
+
+    const posthog = getPostHogClient()
+    if (posthog) {
+      posthog.capture({ distinctId: user.id, event: "account_deleted" })
+      await posthog.flush().catch(() => {})
     }
 
     await supabase.auth.signOut()
@@ -320,6 +352,15 @@ export const actions = {
           WebsiteBaseUrl: WebsiteBaseUrl,
         },
       })
+    }
+
+    const posthog = getPostHogClient()
+    if (posthog) {
+      posthog.capture({
+        distinctId: user.id,
+        event: newProfile ? "profile_created" : "profile_updated",
+      })
+      await posthog.flush().catch(() => {})
     }
 
     return {

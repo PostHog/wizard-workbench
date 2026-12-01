@@ -1,5 +1,7 @@
 import { PRIVATE_STRIPE_API_KEY } from "$env/static/private"
 import { error, redirect } from "@sveltejs/kit"
+import { getPostHogClient } from "$lib/server/posthog"
+import { getPostHogLogger } from "$lib/server/posthog-logs"
 import Stripe from "stripe"
 import {
   fetchSubscription,
@@ -60,6 +62,18 @@ export const load: PageServerLoad = async ({
   } catch (e) {
     console.error("Error creating checkout session", e)
     error(500, "Unknown Error (SSE): If issue persists please contact us.")
+  }
+
+  if (checkoutUrl) {
+    getPostHogLogger()?.info("checkout session created", {
+      event: "checkout.session_created",
+    })
+  }
+
+  const posthog = getPostHogClient()
+  if (posthog && user?.id && checkoutUrl) {
+    posthog.capture({ distinctId: user.id, event: "checkout_started" })
+    await posthog.flush().catch(() => {})
   }
 
   redirect(303, checkoutUrl ?? "/pricing")

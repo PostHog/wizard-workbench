@@ -1,5 +1,7 @@
 import { fail } from "@sveltejs/kit"
 import { sendAdminEmail } from "$lib/mailer.js"
+import { getPostHogClient } from "$lib/server/posthog"
+import { getPostHogLogger } from "$lib/server/posthog-logs"
 
 /** @type {import('./$types').Actions} */
 export const actions = {
@@ -67,6 +69,16 @@ export const actions = {
     if (insertError) {
       console.error("Error saving contact request", insertError)
       return fail(500, { errors: { _: "Error saving" } })
+    }
+
+    getPostHogLogger()?.info("contact request persisted", {
+      event: "contact_request.persisted",
+    })
+
+    const posthog = getPostHogClient()
+    if (posthog) {
+      posthog.capture({ event: "contact_request_submitted" })
+      await posthog.flush().catch(() => {})
     }
 
     // Send email to admin

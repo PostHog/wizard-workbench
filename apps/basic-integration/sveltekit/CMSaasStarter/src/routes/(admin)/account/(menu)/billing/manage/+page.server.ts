@@ -1,5 +1,7 @@
 import { PRIVATE_STRIPE_API_KEY } from "$env/static/private"
 import { error, redirect } from "@sveltejs/kit"
+import { getPostHogClient } from "$lib/server/posthog"
+import { getPostHogLogger } from "$lib/server/posthog-logs"
 import Stripe from "stripe"
 import { getOrCreateCustomerId } from "../../../subscription_helpers.server"
 import type { PageServerLoad } from "./$types"
@@ -35,6 +37,18 @@ export const load: PageServerLoad = async ({
   } catch (e) {
     console.error("Error creating billing portal session", e)
     error(500, "Unknown error (PSE). If issue persists, please contact us.")
+  }
+
+  if (portalLink) {
+    getPostHogLogger()?.info("billing portal session created", {
+      event: "billing_portal.session_created",
+    })
+  }
+
+  const posthog = getPostHogClient()
+  if (posthog && user?.id && portalLink) {
+    posthog.capture({ distinctId: user.id, event: "billing_portal_opened" })
+    await posthog.flush().catch(() => {})
   }
 
   redirect(303, portalLink ?? "/account/billing")
