@@ -11,6 +11,14 @@ import (
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
+	posthog "github.com/posthog/posthog-go/v2"
+	posthogotel "github.com/posthog/posthog-go/otel/v2"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	sdkresource "go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const model = "gpt-5-mini"
@@ -41,17 +49,39 @@ type Conversation struct {
 
 // Ask answers one question, running the tool if the model asks for it.
 func (c *Conversation) Ask(ctx context.Context, client openai.Client, question string) (string, error) {
+	ctx = posthog.WithRequestContext(ctx, posthog.RequestContext{
+		DistinctId: c.UserID,
+		Properties: posthog.Properties{
+			"$ai_session_id": c.ThreadID,
+		},
+	})
+	tracer := otel.Tracer("weather-assistant")
+	turnCtx, turnSpan := tracer.Start(ctx, "gen_ai.turn")
+	defer turnSpan.End()
+	turnSpan.SetAttributes(
+		attribute.String("gen_ai.operation.name", "invoke_agent"),
+		attribute.String("$ai_session_id", c.ThreadID),
+		attribute.String("posthog.distinct_id", c.UserID),
+	)
+
 	c.messages = append(c.messages, openai.UserMessage(question))
 
-	response, err := client.Chat.Completions.New(ctx, openai.ChatCompletionNewParams{
+	generationCtx, generationSpan := tracer.Start(turnCtx, "gen_ai.chat_completion", trace.WithSpanKind(trace.SpanKindClient))
+	generationSpan.SetAttributes(generationAttributes(c, c.messages)...)
+	response, err := client.Chat.Completions.New(generationCtx, openai.ChatCompletionNewParams{
 		Model:             model,
 		Messages:          c.messages,
 		Tools:             tools,
 		ParallelToolCalls: openai.Bool(false),
 	})
 	if err != nil {
+		generationSpan.RecordError(err)
+		generationSpan.SetStatus(codes.Error, err.Error())
+		generationSpan.End()
 		return "", err
 	}
+	generationSpan.SetAttributes(responseAttributes(response.Choices, response.Usage.PromptTokens, response.Usage.CompletionTokens)...)
+	generationSpan.End()
 	message := response.Choices[0].Message
 
 	if len(message.ToolCalls) == 0 {
@@ -66,27 +96,110 @@ func (c *Conversation) Ask(ctx context.Context, client openai.Client, question s
 	if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
 		return "", err
 	}
+	_, toolSpan := tracer.Start(turnCtx, "gen_ai.tool.get_weather")
+	toolSpan.SetAttributes(
+		attribute.String("gen_ai.operation.name", "execute_tool"),
+		attribute.String("gen_ai.tool.name", "get_weather"),
+		attribute.String("gen_ai.tool.call.arguments", call.Function.Arguments),
+		attribute.String("$ai_session_id", c.ThreadID),
+		attribute.String("posthog.distinct_id", c.UserID),
+	)
 	result := getWeather(args.Location)
+	toolSpan.SetAttributes(attribute.String("gen_ai.tool.call.result", result))
+	toolSpan.End()
 
 	c.messages = append(c.messages, message.ToParam())
 	c.messages = append(c.messages, openai.ToolMessage(result, call.ID))
 
-	followup, err := client.Chat.Completions.New(ctx, openai.ChatCompletionNewParams{
+	followupCtx, followupSpan := tracer.Start(turnCtx, "gen_ai.chat_completion", trace.WithSpanKind(trace.SpanKindClient))
+	followupSpan.SetAttributes(generationAttributes(c, c.messages)...)
+	followup, err := client.Chat.Completions.New(followupCtx, openai.ChatCompletionNewParams{
 		Model:             model,
 		Messages:          c.messages,
 		Tools:             tools,
 		ParallelToolCalls: openai.Bool(false),
 	})
 	if err != nil {
+		followupSpan.RecordError(err)
+		followupSpan.SetStatus(codes.Error, err.Error())
+		followupSpan.End()
 		return "", err
 	}
+	followupSpan.SetAttributes(responseAttributes(followup.Choices, followup.Usage.PromptTokens, followup.Usage.CompletionTokens)...)
+	followupSpan.End()
 	answer := followup.Choices[0].Message.Content
 	c.messages = append(c.messages, openai.AssistantMessage(answer))
 	return answer, nil
 }
 
+func generationAttributes(c *Conversation, messages []openai.ChatCompletionMessageParamUnion) []attribute.KeyValue {
+	return []attribute.KeyValue{
+		attribute.String("gen_ai.operation.name", "chat"),
+		attribute.String("gen_ai.provider.name", "openai"),
+		attribute.String("gen_ai.request.model", model),
+		attribute.String("gen_ai.input.messages", marshalJSON(messages)),
+		attribute.String("server.address", "api.openai.com"),
+		attribute.String("$ai_session_id", c.ThreadID),
+		attribute.String("posthog.distinct_id", c.UserID),
+	}
+}
+
+func responseAttributes(choices any, inputTokens, outputTokens int64) []attribute.KeyValue {
+	return []attribute.KeyValue{
+		attribute.String("gen_ai.response.model", model),
+		attribute.String("gen_ai.output.messages", marshalJSON(choices)),
+		attribute.Int64("gen_ai.usage.input_tokens", inputTokens),
+		attribute.Int64("gen_ai.usage.output_tokens", outputTokens),
+	}
+}
+
+func marshalJSON(value any) string {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return "[]"
+	}
+	return string(encoded)
+}
+
+func setupTracing(ctx context.Context) (*sdktrace.TracerProvider, error) {
+	projectToken := os.Getenv("POSTHOG_API_KEY")
+	host := os.Getenv("POSTHOG_HOST")
+	if projectToken == "" || host == "" {
+		if os.Getenv("APP_ENV") != "production" {
+			missing := "POSTHOG_API_KEY"
+			if host == "" {
+				missing = "POSTHOG_HOST"
+			}
+			fmt.Fprintf(os.Stderr, "%s variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once %s is configured\n", missing, missing)
+		}
+		return nil, nil
+	}
+
+	processor, err := posthogotel.NewSpanProcessor(ctx, projectToken, posthogotel.WithHost(host))
+	if err != nil {
+		return nil, fmt.Errorf("create PostHog span processor: %w", err)
+	}
+	provider := sdktrace.NewTracerProvider(
+		sdktrace.WithResource(sdkresource.NewWithAttributes("", attribute.String("service.name", "weather-assistant"))),
+		sdktrace.WithSpanProcessor(processor),
+	)
+	otel.SetTracerProvider(provider)
+	return provider, nil
+}
+
 func main() {
 	ctx := context.Background()
+	provider, err := setupTracing(ctx)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	if provider != nil {
+		defer func() {
+			if err := provider.Shutdown(ctx); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+		}()
+	}
 	client := openai.NewClient(option.WithAPIKey(os.Getenv("OPENAI_API_KEY")))
 
 	thread := &Conversation{UserID: "user_123", ThreadID: "thread_abc"}
