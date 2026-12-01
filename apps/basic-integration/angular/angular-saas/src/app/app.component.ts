@@ -6,8 +6,9 @@ import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { environment } from '@env/environment';
 import { filter, merge } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { AppUpdateService, Logger } from '@core/services';
+import { AppUpdateService, Logger, PostHogLogService, PostHogService } from '@core/services';
 import { SocketIoService } from '@core/socket-io';
+import { CredentialsService } from '@app/auth/services/credentials.service';
 
 @Component({
   selector: 'app-root',
@@ -23,6 +24,9 @@ export class AppComponent implements OnInit {
   private readonly i18nService = inject(I18nService);
   private readonly socketService = inject(SocketIoService);
   private readonly updateService = inject(AppUpdateService);
+  private readonly posthogService = inject(PostHogService);
+  private readonly posthogLogService = inject(PostHogLogService);
+  private readonly credentialsService = inject(CredentialsService);
   private readonly destroyRef = inject(DestroyRef);
 
   title = 'angular-boilerplate';
@@ -35,6 +39,38 @@ export class AppComponent implements OnInit {
 
     // Initialize i18nService with default language and supported languages
     this.i18nService.init(environment.defaultLanguage, environment.supportedLanguages);
+
+    const posthogKey = environment.posthogKey?.trim();
+    if (posthogKey) {
+      this.posthogService.init(posthogKey, {
+        api_host: environment.posthogHost,
+        logs: {
+          serviceName: 'angular-boilerplate-web',
+          environment: environment.production ? 'production' : 'development',
+        },
+      });
+
+      // Restore identity after client initialization so errors and events on this page load inherit it.
+      const restoredCredentials = this.credentialsService.credentials();
+      if (restoredCredentials?.id) {
+        this.posthogService.posthog?.identify(restoredCredentials.id, {
+          email: restoredCredentials.email,
+          username: restoredCredentials.username,
+          first_name: restoredCredentials.firstName,
+          last_name: restoredCredentials.lastName,
+          roles: restoredCredentials.roles,
+        });
+      }
+
+      this.posthogLogService.info('application initialized', {
+        event: 'application_initialized',
+        authentication_state: restoredCredentials?.id ? 'authenticated' : 'anonymous',
+      });
+    } else if (!environment.production) {
+      console.error(
+        'NG_APP_POSTHOG_PROJECT_TOKEN variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once NG_APP_POSTHOG_PROJECT_TOKEN is configured'
+      );
+    }
 
     const onNavigationEnd = this.router.events.pipe(filter((event) => event instanceof NavigationEnd));
 

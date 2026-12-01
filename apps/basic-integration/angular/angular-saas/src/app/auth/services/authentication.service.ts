@@ -1,8 +1,9 @@
-import { Injectable } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
 import { Observable, of } from 'rxjs';
 
 import { CredentialsService } from '@app/auth';
 import { Credentials } from '@core/entities';
+import { PostHogService } from '@core/services';
 
 export interface LoginContext {
   username: string;
@@ -19,7 +20,8 @@ export interface LoginContext {
   providedIn: 'root',
 })
 export class AuthenticationService {
-  constructor(private readonly _credentialsService: CredentialsService) {}
+  private readonly credentialsService = inject(CredentialsService);
+  private readonly posthogService = inject(PostHogService);
 
   /**
    * Authenticates the user.
@@ -41,7 +43,17 @@ export class AuthenticationService {
       firstName,
       lastName,
     });
-    this._credentialsService.setCredentials(credentials, context.remember);
+    this.credentialsService.setCredentials(credentials, context.remember);
+
+    // The generated credential id is the app's user identifier; send profile fields only as person properties.
+    this.posthogService.posthog?.identify(credentials.id, {
+      email: credentials.email,
+      username: credentials.username,
+      first_name: credentials.firstName,
+      last_name: credentials.lastName,
+      roles: credentials.roles,
+    });
+    this.posthogService.posthog?.capture('user_logged_in');
 
     return of(credentials);
   }
