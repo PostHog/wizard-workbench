@@ -9,6 +9,7 @@ use App\Actions\Billing\SwapPlan;
 use App\Domains\Billing\PlanCatalog;
 use Exception;
 use Illuminate\Http\Request;
+use PostHog\Laravel\Facades\PostHog;
 
 class SubscriptionController extends Controller
 {
@@ -27,6 +28,11 @@ class SubscriptionController extends Controller
     {
         $plan = $catalog->findOrFail($request->plan);
         $user = $request->user();
+
+        PostHog::capture('subscription_checkout_started', [
+            'plan_slug' => $plan->slug,
+            'checkout_mode' => CheckoutPlan::isStripeConfigured() ? 'stripe' : 'demo',
+        ]);
 
         // Stub out subscription if Stripe isn't configured (for demo/development)
         if (!CheckoutPlan::isStripeConfigured()) {
@@ -69,6 +75,10 @@ class SubscriptionController extends Controller
         if ($user->subscribed('default')) {
             try {
                 $swapPlan($user, $plan);
+
+                PostHog::capture('subscription_plan_changed', [
+                    'plan_slug' => $plan->slug,
+                ]);
 
                 return redirect()->route('subscribe')->with('success', 'Your subscription has been updated to '.$plan->name.'.');
             } catch (Exception $e) {

@@ -3,6 +3,7 @@
 use App\Livewire\Actions\Logout;
 use Illuminate\Support\Facades\Auth;
 use Livewire\Volt\Component;
+use PostHog\Laravel\Facades\PostHog;
 
 new class extends Component
 {
@@ -18,6 +19,8 @@ new class extends Component
         ]);
 
         tap(Auth::user(), $logout(...))->delete();
+
+        PostHog::capture('account_deleted');
 
         $this->redirect('/', navigate: true);
     }

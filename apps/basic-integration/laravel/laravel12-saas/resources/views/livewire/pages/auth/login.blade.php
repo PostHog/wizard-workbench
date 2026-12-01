@@ -4,6 +4,7 @@ use App\Livewire\Forms\LoginForm;
 use Illuminate\Support\Facades\Session;
 use Livewire\Attributes\Layout;
 use Livewire\Volt\Component;
+use PostHog\Laravel\Facades\PostHog;
 
 new #[Layout('layouts.guest')] class extends Component
 {
@@ -17,6 +18,16 @@ new #[Layout('layouts.guest')] class extends Component
         $this->validate();
 
         $this->form->authenticate();
+
+        /** @var \App\Models\User $user */
+        $user = auth()->user();
+        PostHog::identify([
+            'distinctId' => $user->getPostHogDistinctId(),
+            'properties' => $user->getPostHogProperties(),
+        ]);
+        PostHog::capture('user_logged_in', [
+            'login_method' => 'password',
+        ], $user->getPostHogDistinctId());
 
         Session::regenerate();
 
