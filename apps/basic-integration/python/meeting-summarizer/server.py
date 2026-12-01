@@ -19,10 +19,65 @@ from datetime import datetime, timedelta
 from threading import Lock
 import traceback
 import mimetypes
+from contextlib import contextmanager
+from functools import wraps
 
 from database import UserDatabase
 from models import User, Meeting
 from ai_summarizer import AISummarizer
+from posthog_client import posthog_client
+from posthog_logs import (
+    initialize_posthog_logs,
+    posthog_log_logger,
+    shutdown_posthog_logs,
+)
+
+
+@contextmanager
+def posthog_user_context(user):
+    """Scope PostHog reporting to one authenticated user's request."""
+    if not posthog_client or not user:
+        yield
+        return
+
+    context = None
+    try:
+        context = posthog_client.new_context()
+        context.__enter__()
+        posthog_client.identify_context(user.user_id)
+    except Exception:
+        logging.exception("Failed to establish PostHog user context")
+        if context:
+            try:
+                context.__exit__(None, None, None)
+            except Exception:
+                logging.exception("Failed to close PostHog user context")
+        yield
+        return
+
+    try:
+        yield
+    finally:
+        try:
+            context.__exit__(None, None, None)
+        except Exception:
+            logging.exception("Failed to close PostHog user context")
+
+
+def with_posthog_request_context(handler):
+    """Bind the session user once so request events and errors inherit identity."""
+    @wraps(handler)
+    def wrapped(self, *args, **kwargs):
+        try:
+            user = self._get_current_user()
+        except Exception:
+            logging.exception("Failed to resolve PostHog request identity")
+            return handler(self, *args, **kwargs)
+
+        with posthog_user_context(user):
+            return handler(self, *args, **kwargs)
+
+    return wrapped
 
 
 # Session management
@@ -108,6 +163,28 @@ class SaaSHandler(BaseHTTPRequestHandler):
                 return self.db.get_user(session['user_id'])
         return None
 
+    def _capture_unexpected_exception(self, exception):
+        """Report unexpected request failures without affecting the response."""
+        if not posthog_client:
+            return
+
+        try:
+            user = self._get_current_user()
+            distinct_id = user.user_id if user else 'anonymous'
+            posthog_client.capture_exception(exception, distinct_id=distinct_id)
+        except Exception:
+            logging.exception("Failed to capture exception with PostHog")
+
+    def _capture_event(self, event, properties=None):
+        """Capture an action without allowing analytics failures to affect requests."""
+        if not posthog_client:
+            return
+
+        try:
+            posthog_client.capture(event=event, properties=properties or {})
+        except Exception:
+            logging.exception("Failed to capture PostHog event: %s", event)
+
     def _serve_static_file(self, file_path):
         """Serve a static file"""
         try:
@@ -135,9 +212,11 @@ class SaaSHandler(BaseHTTPRequestHandler):
             self.wfile.write(content)
         except Exception as e:
             logging.error(f"Error serving static file: {e}")
+            self._capture_unexpected_exception(e)
             self._set_headers(500)
             self.wfile.write(b'Internal server error')
 
+    @with_posthog_request_context
     def do_GET(self):
         """Handle GET requests"""
         try:
@@ -223,6 +302,12 @@ class SaaSHandler(BaseHTTPRequestHandler):
                 meeting_id = path.split('/')[-1]
                 meeting = self.db.get_meeting(meeting_id)
                 if meeting and meeting.user_id == user.user_id:
+                    self._capture_event('meeting_viewed', {
+                        'duration_minutes': meeting.duration_minutes,
+                        'participant_count': len(meeting.participants),
+                        'action_item_count': len(meeting.action_items),
+                        'key_point_count': len(meeting.key_points),
+                    })
                     self._send_json(meeting.to_dict())
                 else:
                     self._send_json({'error': 'Meeting not found'}, 404)
@@ -244,8 +329,10 @@ class SaaSHandler(BaseHTTPRequestHandler):
 
         except Exception as e:
             logging.error(f"Error in GET request: {e}\n{traceback.format_exc()}")
+            self._capture_unexpected_exception(e)
             self._send_json({'error': 'Internal server error'}, 500)
 
+    @with_posthog_request_context
     def do_POST(self):
         """Handle POST requests"""
         try:
@@ -274,31 +361,53 @@ class SaaSHandler(BaseHTTPRequestHandler):
                     # Create session
                     session_id = self.sessions.create_session(user.user_id)
 
-                    # Send response with session cookie
-                    self.send_response(200)
-                    self.send_header('Content-Type', 'application/json')
-                    self.send_header('Set-Cookie', f'session_id={session_id}; Path=/; HttpOnly; SameSite=Lax')
-                    self.end_headers()
+                    # The request began anonymously, so establish identity now that login succeeded.
+                    with posthog_user_context(user):
+                        if posthog_client:
+                            try:
+                                posthog_client.set(
+                                    distinct_id=user.user_id,
+                                    properties={
+                                        'email': user.email,
+                                        'username': user.username,
+                                        'name': user.full_name,
+                                    },
+                                )
+                            except Exception:
+                                logging.exception("Failed to set PostHog person properties")
 
-                    response_data = json.dumps({
-                        'success': True,
-                        'user': {
-                            'id': user.user_id,
-                            'username': user.username,
-                            'email': user.email
-                        }
-                    })
-                    self.wfile.write(response_data.encode('utf-8'))
+                        self._capture_event('login_succeeded')
+
+                        # Send response with session cookie
+                        self.send_response(200)
+                        self.send_header('Content-Type', 'application/json')
+                        self.send_header('Set-Cookie', f'session_id={session_id}; Path=/; HttpOnly; SameSite=Lax')
+                        self.end_headers()
+
+                        response_data = json.dumps({
+                            'success': True,
+                            'user': {
+                                'id': user.user_id,
+                                'username': user.username,
+                                'email': user.email
+                            }
+                        })
+                        self.wfile.write(response_data.encode('utf-8'))
                 else:
                     logging.warning(f"Login failed for: {email} (user {'found but inactive' if user else 'not found'})")
+                    self._capture_event('login_failed')
                     self._send_json({'error': 'User not found or inactive'}, 401)
                 return
 
             # API: Logout
             if path == '/api/auth/logout':
+                current_user = self._get_current_user()
                 session_id = self._get_session_id()
                 if session_id:
                     self.sessions.delete_session(session_id)
+
+                if current_user:
+                    self._capture_event('logout_completed')
 
                 self._set_headers(200, 'application/json')
                 self.send_header('Set-Cookie', 'session_id=; Path=/; HttpOnly; Max-Age=0')
@@ -370,6 +479,24 @@ class SaaSHandler(BaseHTTPRequestHandler):
                 )
 
                 if self.db.create_meeting(meeting):
+                    self._capture_event('meeting_created', {
+                        'transcript_word_count': len(transcript.split()),
+                        'duration_minutes': duration,
+                        'participant_count': len(participants),
+                        'action_item_count': len(action_items),
+                        'key_point_count': len(key_points),
+                    })
+                    posthog_log_logger.info(
+                        "meeting_analysis_completed",
+                        extra={
+                            "event": "meeting_analysis_completed",
+                            "transcript_word_count": len(transcript.split()),
+                            "duration_minutes": duration,
+                            "participant_count": len(participants),
+                            "action_item_count": len(action_items),
+                            "key_point_count": len(key_points),
+                        },
+                    )
                     self._send_json(meeting.to_dict(), 201)
                 else:
                     self._send_json({'error': 'Failed to create meeting'}, 500)
@@ -381,8 +508,10 @@ class SaaSHandler(BaseHTTPRequestHandler):
             self._send_json({'error': 'Invalid JSON'}, 400)
         except Exception as e:
             logging.error(f"Error in POST request: {e}\n{traceback.format_exc()}")
+            self._capture_unexpected_exception(e)
             self._send_json({'error': 'Internal server error'}, 500)
 
+    @with_posthog_request_context
     def do_PUT(self):
         """Handle PUT requests"""
         try:
@@ -410,8 +539,10 @@ class SaaSHandler(BaseHTTPRequestHandler):
 
         except Exception as e:
             logging.error(f"Error in PUT request: {e}\n{traceback.format_exc()}")
+            self._capture_unexpected_exception(e)
             self._send_json({'error': 'Internal server error'}, 500)
 
+    @with_posthog_request_context
     def do_DELETE(self):
         """Handle DELETE requests"""
         try:
@@ -449,6 +580,10 @@ class SaaSHandler(BaseHTTPRequestHandler):
                     return
 
                 if self.db.delete_meeting(meeting_id):
+                    self._capture_event('meeting_deleted', {
+                        'duration_minutes': meeting.duration_minutes,
+                        'participant_count': len(meeting.participants),
+                    })
                     self._send_json({'success': True})
                 else:
                     self._send_json({'error': 'Failed to delete meeting'}, 500)
@@ -458,6 +593,7 @@ class SaaSHandler(BaseHTTPRequestHandler):
 
         except Exception as e:
             logging.error(f"Error in DELETE request: {e}\n{traceback.format_exc()}")
+            self._capture_unexpected_exception(e)
             self._send_json({'error': 'Internal server error'}, 500)
 
     def log_message(self, format, *args):
@@ -550,6 +686,7 @@ Sarah: Great, thank you everyone."""
 def main():
     """Main entry point"""
     setup_logging()
+    initialize_posthog_logs()
     signal.signal(signal.SIGINT, signal_handler)
     signal.signal(signal.SIGTERM, signal_handler)
 
@@ -566,6 +703,10 @@ def main():
 
     # Create and start server
     server = HTTPServer((host, port), SaaSHandler)
+    posthog_log_logger.info(
+        "meeting_summarizer_started",
+        extra={"event": "meeting_summarizer_started", "server_port": port},
+    )
     logging.info(f"")
     logging.info(f"═══════════════════════════════════════════════════")
     logging.info(f"  AI Meeting Summarizer")
@@ -586,6 +727,16 @@ def main():
         logging.info("Server stopped by user")
     finally:
         server.server_close()
+        posthog_log_logger.info(
+            "meeting_summarizer_stopped",
+            extra={"event": "meeting_summarizer_stopped"},
+        )
+        shutdown_posthog_logs()
+        if posthog_client:
+            try:
+                posthog_client.shutdown()
+            except Exception:
+                logging.exception("Failed to shut down PostHog")
         logging.info("Server shut down")
 
 
