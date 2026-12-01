@@ -1,6 +1,15 @@
+import { randomUUID } from 'node:crypto'
+
 import Anthropic from '@anthropic-ai/sdk'
+import { PostHog } from 'posthog-node'
 
 import { getWeather } from './weather.js'
+
+const posthog = new PostHog(process.env.POSTHOG_PROJECT_TOKEN as string, {
+    host: process.env.POSTHOG_HOST as string,
+    privacyMode: false,
+    enableExceptionAutocapture: true,
+})
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY ?? '' })
 
@@ -29,6 +38,36 @@ function textOf(message: Anthropic.Message): string {
         .join('')
 }
 
+function captureGeneration(
+    traceId: string,
+    sessionId: string,
+    distinctId: string,
+    messages: Anthropic.MessageParam[],
+    response: Anthropic.Message,
+    startedAt: number
+): void {
+    posthog.capture({
+        distinctId,
+        event: '$ai_generation',
+        properties: {
+            $ai_trace_id: traceId,
+            $ai_session_id: sessionId,
+            $ai_span_id: randomUUID(),
+            $ai_span_name: 'anthropic.messages.create',
+            $ai_model: MODEL,
+            $ai_provider: 'anthropic',
+            $ai_input: messages,
+            $ai_input_tokens: response.usage.input_tokens,
+            $ai_output_choices: [{ role: 'assistant', content: response.content }],
+            $ai_output_tokens: response.usage.output_tokens,
+            $ai_latency: (Date.now() - startedAt) / 1000,
+            $ai_max_tokens: 1024,
+            $ai_tools: tools,
+            $ai_stop_reason: response.stop_reason,
+        },
+    })
+}
+
 /** One chat thread. Every question asked below belongs to this thread. */
 class Conversation {
     private messages: Anthropic.MessageParam[] = []
@@ -42,13 +81,25 @@ class Conversation {
     async ask(question: string): Promise<string> {
         this.messages.push({ role: 'user', content: question })
 
+        const traceId = randomUUID()
+        const responseMessages = [...this.messages]
+        const responseStartedAt = Date.now()
         const response = await client.messages.create({
             model: MODEL,
             max_tokens: 1024,
             tools,
             tool_choice: toolChoice,
-            messages: this.messages,
+            messages: responseMessages,
         })
+
+        captureGeneration(
+            traceId,
+            this.threadId,
+            this.userId,
+            responseMessages,
+            response,
+            responseStartedAt
+        )
 
         const toolUse = response.content.find(
             (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use'
@@ -61,7 +112,22 @@ class Conversation {
         }
 
         const { location } = toolUse.input as { location: string }
+        const toolStart = Date.now()
         const result = getWeather(location)
+
+        posthog.capture({
+            distinctId: this.userId,
+            event: '$ai_span',
+            properties: {
+                $ai_trace_id: traceId,
+                $ai_session_id: this.threadId,
+                $ai_span_id: randomUUID(),
+                $ai_span_name: toolUse.name,
+                $ai_input_state: toolUse.input,
+                $ai_output_state: result,
+                $ai_latency: (Date.now() - toolStart) / 1000,
+            },
+        })
 
         this.messages.push(
             { role: 'assistant', content: response.content },
@@ -71,13 +137,24 @@ class Conversation {
             }
         )
 
+        const followupMessages = [...this.messages]
+        const followupStartedAt = Date.now()
         const followup = await client.messages.create({
             model: MODEL,
             max_tokens: 1024,
             tools,
             tool_choice: toolChoice,
-            messages: this.messages,
+            messages: followupMessages,
         })
+
+        captureGeneration(
+            traceId,
+            this.threadId,
+            this.userId,
+            followupMessages,
+            followup,
+            followupStartedAt
+        )
 
         const answer = textOf(followup)
         this.messages.push({ role: 'assistant', content: answer })
@@ -91,7 +168,11 @@ async function main(): Promise<void> {
     console.log(await thread.ask('How about Boston?'))
 }
 
-main().catch((err) => {
-    console.error(`fatal: ${String(err)}`)
-    process.exit(1)
-})
+main()
+    .catch((err) => {
+        console.error(`fatal: ${String(err)}`)
+        process.exit(1)
+    })
+    .finally(async () => {
+        await posthog.shutdown(3000).catch(() => {})
+    })
