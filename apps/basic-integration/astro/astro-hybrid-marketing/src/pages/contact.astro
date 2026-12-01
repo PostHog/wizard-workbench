@@ -77,6 +77,18 @@ import Layout from '../layouts/Layout.astro';
       const result = await response.json();
 
       if (response.ok) {
+        (window as typeof window & { posthog?: {
+          capture: (event: string, properties: Record<string, string>) => void;
+          logger?: { info: (message: string, attributes: Record<string, string>) => void };
+        } }).posthog?.capture('contact_form_submitted', {
+          interest: String(data.interest),
+        });
+        (window as typeof window & { posthog?: {
+          logger?: { info: (message: string, attributes: Record<string, string>) => void };
+        } }).posthog?.logger?.info('contact form submission completed', {
+          route: '/contact',
+          outcome: 'success',
+        });
         messageDiv.className = 'form-message success';
         messageDiv.textContent = result.message;
         form.reset();
