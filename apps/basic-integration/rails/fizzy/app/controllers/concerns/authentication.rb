@@ -89,6 +89,13 @@ module Authentication
       identity.sessions.create!(user_agent: request.user_agent, ip_address: request.remote_ip).tap do |session|
         set_current_session session
       end
+
+      # This is the point at which authentication succeeds for every login flow.
+      # Use the immutable Identity primary key; email is a person property only.
+      PostHog.identify(
+        distinct_id: identity.posthog_distinct_id,
+        properties: identity.posthog_properties
+      )
     end
 
     def set_current_session(session)

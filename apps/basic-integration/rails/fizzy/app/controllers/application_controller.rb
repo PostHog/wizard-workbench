@@ -10,4 +10,10 @@ class ApplicationController < ActionController::Base
   etag { "v1" }
   stale_when_importmap_changes
   allow_browser versions: :modern
+
+  # posthog-rails calls this when it captures controller errors. The global
+  # identity is the authenticated principal, including before account selection.
+  def posthog_current_user
+    Current.identity
+  end
 end

@@ -14,6 +14,17 @@ class Identity < ApplicationRecord
   validates :email_address, format: { with: URI::MailTo::EMAIL_REGEXP }
   normalizes :email_address, with: ->(value) { value.strip.downcase.presence }
 
+  # Used by posthog-rails to associate request errors with the authenticated person.
+  # Identity spans accounts, so it remains stable when a person changes account access.
+  def posthog_distinct_id
+    id.to_s
+  end
+
+  # Person properties belong on the PostHog person profile, not individual events.
+  def posthog_properties
+    { email: email_address }
+  end
+
   def self.find_by_permissable_access_token(token, method:)
     if (access_token = AccessToken.find_by(token: token)) && access_token.allows?(method)
       access_token.identity

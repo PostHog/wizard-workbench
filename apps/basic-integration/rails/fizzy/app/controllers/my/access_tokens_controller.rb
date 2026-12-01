@@ -17,6 +17,12 @@ class My::AccessTokensController < ApplicationController
     access_token = my_access_tokens.create!(access_token_params)
     expiring_id = verifier.generate access_token.id, expires_in: 10.seconds
 
+    PostHog.capture(
+      distinct_id: Current.identity.posthog_distinct_id,
+      event: "access_token_created",
+      properties: { permission: access_token.permission }
+    )
+
     redirect_to my_access_token_path(expiring_id)
   end
 
