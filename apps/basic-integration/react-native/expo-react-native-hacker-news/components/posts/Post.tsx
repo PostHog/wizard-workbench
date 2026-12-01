@@ -14,6 +14,8 @@ import { Link2, MessageSquareText } from "lucide-react-native";
 
 import type { Item } from "@/shared/types";
 import { getItemDetailsQueryKey, getItemQueryFn } from "@/constants/item";
+import { posthog } from "@/lib/posthog";
+import { posthogLogger } from "@/lib/posthog-logger";
 
 export const Post = ({ id, title, url, score, text, kids }: Item) => {
   const QC = useQueryClient();
@@ -22,7 +24,9 @@ export const Post = ({ id, title, url, score, text, kids }: Item) => {
     return text === undefined;
   }, [text]);
 
-  const navigateToDetails = async () => {
+  const navigateToDetails = async (source: "story_title" | "comments_button") => {
+    posthog?.capture("discussion_opened", { source });
+    posthogLogger.info("discussion_navigation_requested", { source });
     await QC.prefetchQuery({
       queryKey: getItemDetailsQueryKey(id),
       queryFn: getItemQueryFn,
@@ -30,12 +34,18 @@ export const Post = ({ id, title, url, score, text, kids }: Item) => {
     router.push({ pathname: `../${id.toString()}` });
   };
 
+  const openExternalStory = (source: "story_title" | "external_link") => {
+    posthog?.capture("external_story_opened", { source });
+    posthogLogger.info("external_story_navigation_requested", { source });
+    Linking.openURL(url);
+  };
+
   return (
     <View style={{ gap: 12 }}>
       <Pressable
         onPress={async () => {
-          if (isExternal) Linking.openURL(url);
-          else await navigateToDetails();
+          if (isExternal) openExternalStory("story_title");
+          else await navigateToDetails("story_title");
         }}
       >
         <Text style={{ color: "black", fontSize: 20, fontWeight: 500 }}>
@@ -66,7 +76,7 @@ export const Post = ({ id, title, url, score, text, kids }: Item) => {
         <Pressable
           style={[styles.baseButton, styles.button]}
           onPress={async () => {
-            await navigateToDetails();
+            await navigateToDetails("comments_button");
           }}
         >
           <MessageSquareText color="black" width={16} />
@@ -86,7 +96,7 @@ export const Post = ({ id, title, url, score, text, kids }: Item) => {
           <Pressable
             style={[styles.baseButton, styles.link]}
             onPress={() => {
-              Linking.openURL(url);
+              openExternalStory("external_link");
             }}
           >
             <Link2 color="black" width={16} />
