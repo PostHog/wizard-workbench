@@ -4,6 +4,7 @@ import type { QueryItem } from '../../types'
 import { listMedia } from '../../composables/useTMDB'
 import MediaCard from '../media/MediaCard.vue'
 import CarouselBase from './CarouselBase.vue'
+import posthog from 'posthog-js'
 
 const props = defineProps<{
   query: QueryItem
@@ -11,6 +12,13 @@ const props = defineProps<{
 
 const items = ref<any[]>([])
 const loading = ref(true)
+
+function handleExploreMore() {
+  posthog.capture('category_explored', {
+    category: props.query.query,
+    media_type: props.query.type,
+  })
+}
 
 onMounted(async () => {
   try {
@@ -30,7 +38,7 @@ onMounted(async () => {
       {{ query.title }}
     </template>
     <template #more>
-      <router-link :to="`/${query.type}/category/${query.query}`" class="n-link">
+      <router-link :to="`/${query.type}/category/${query.query}`" class="n-link" @click="handleExploreMore">
         Explore more
       </router-link>
     </template>

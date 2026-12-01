@@ -4,16 +4,18 @@ import { useRoute } from 'vue-router'
 import { searchShows } from '../composables/useTMDB'
 import type { Media } from '../types'
 import MediaCard from '../components/media/MediaCard.vue'
+import posthog from 'posthog-js'
+import { posthogLogger } from '../posthogLogger'
 
 const route = useRoute()
 const query = ref('')
 const results = ref<Media[]>([])
 const loading = ref(false)
 
-const search = async () => {
+const search = async (): Promise<number | null> => {
   if (!query.value.trim()) {
     results.value = []
-    return
+    return null
   }
 
   loading.value = true
@@ -22,11 +24,22 @@ const search = async () => {
     results.value = response.results.filter((item: Media) => 
       item.media_type === 'movie' || item.media_type === 'tv'
     ) as Media[]
+    return results.value.length
   } catch (error) {
     console.error('Search error:', error)
+    posthogLogger.mediaSearchFailed()
     results.value = []
+    return null
   } finally {
     loading.value = false
+  }
+}
+
+const handleSearchSubmit = async () => {
+  const resultCount = await search()
+  if (resultCount !== null) {
+    posthog.capture('media_search_completed', { result_count: resultCount })
+    posthogLogger.mediaSearchCompleted(resultCount)
   }
 }
 
@@ -43,7 +56,7 @@ watch(() => route.query.q, (newQuery) => {
     <div class="max-w-6xl mx-auto">
       <h1 class="text-3xl font-bold mb-6">Search</h1>
       
-      <form @submit.prevent="search" class="mb-8">
+      <form @submit.prevent="handleSearchSubmit" class="mb-8">
         <div class="flex gap-4">
           <input
             v-model="query"

@@ -2,6 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import type { Media } from '../../types'
 import { formatTime, formatVote, getTrailer } from '../../composables/utils'
+import posthog from 'posthog-js'
 
 const props = defineProps<{
   item: Media
@@ -17,6 +18,10 @@ onMounted(() => {
 
 function playTrailer() {
   if (trailerUrl.value) {
+    posthog.capture('trailer_started', {
+      media_id: String(props.item.id),
+      media_type: props.item.media_type || 'unknown',
+    })
     showModal.value = true
   }
 }
