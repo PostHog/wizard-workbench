@@ -1,13 +1,19 @@
+import atexit
 import logging
 from logging.handlers import SMTPHandler, RotatingFileHandler
 import os
 from flask import Flask, request, current_app
 from flask_sqlalchemy import SQLAlchemy
 from flask_migrate import Migrate
-from flask_login import LoginManager
+from flask_login import LoginManager, current_user
 from flask_mail import Mail
 from flask_moment import Moment
 from flask_babel import Babel, lazy_gettext as _l
+from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+from posthog import Posthog, identify_context
+from posthog.integrations.flask import PosthogFlaskIntegration
 try:
     from elasticsearch import Elasticsearch
 except ImportError:
@@ -53,6 +59,62 @@ def create_app(config_class=Config):
     else:
         app.redis = None
         app.task_queue = None
+
+    token = (app.config.get('POSTHOG_PROJECT_TOKEN') or '').strip()
+    if token:
+        posthog_client = Posthog(
+            token,
+            host=app.config.get('POSTHOG_HOST'),
+            enable_exception_autocapture=True,
+            debug=app.debug,
+        )
+        PosthogFlaskIntegration(app, client=posthog_client)
+        atexit.register(posthog_client.shutdown)
+        app.extensions['posthog'] = posthog_client
+
+        posthog_host = (app.config.get('POSTHOG_HOST') or '').rstrip('/')
+        if posthog_host:
+            log_provider = LoggerProvider()
+            log_exporter = OTLPLogExporter(
+                endpoint=f'{posthog_host}/i/v1/logs',
+                headers={'Authorization': f'Bearer {token}'},
+            )
+            log_provider.add_log_record_processor(
+                BatchLogRecordProcessor(log_exporter)
+            )
+            posthog_logger = logging.getLogger(f'posthog.export.{id(app)}')
+            posthog_logger.setLevel(logging.INFO)
+            posthog_logger.propagate = False
+            posthog_logger.addHandler(LoggingHandler(logger_provider=log_provider))
+            app.extensions['posthog_log'] = posthog_logger
+            atexit.register(log_provider.shutdown)
+            posthog_logger.info(
+                'posthog_log_capture_configured',
+                extra={'component': 'flask_application'},
+            )
+        else:
+            app.extensions['posthog_log'] = None
+            if app.debug:
+                app.logger.warning(
+                    'POSTHOG_HOST variable required by PostHog is missing or un-configured, '
+                    'this causes events to be silently missed. This error stops appearing once '
+                    'POSTHOG_HOST is configured'
+                )
+    else:
+        app.extensions['posthog'] = None
+        app.extensions['posthog_log'] = None
+        if app.debug:
+            app.logger.warning(
+                'POSTHOG_PROJECT_TOKEN variable required by PostHog is missing or un-configured, '
+                'this causes events to be silently missed. This error stops appearing once '
+                'POSTHOG_PROJECT_TOKEN is configured'
+            )
+
+    @app.before_request
+    def identify_authenticated_request():
+        """Bind the signed-in user's stable ID to this request's PostHog context."""
+        if current_user.is_authenticated and app.extensions.get('posthog'):
+            identify_context(str(current_user.id))
 
     from app.errors import bp as errors_bp
     app.register_blueprint(errors_bp)

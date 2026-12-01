@@ -1,5 +1,6 @@
 import sqlalchemy as sa
-from flask import request, url_for, abort
+from flask import current_app, request, url_for, abort
+from posthog import identify_context
 from app import db
 from app.models import User
 from app.api import bp
@@ -57,6 +58,12 @@ def create_user():
     user.from_dict(data, new_user=True)
     db.session.add(user)
     db.session.commit()
+    posthog_client = current_app.extensions.get('posthog')
+    if posthog_client:
+        identify_context(str(user.id))
+        posthog_client.capture('user_registered', properties={
+            'registration_method': 'api',
+        })
     return user.to_dict(), 201, {'Location': url_for('api.get_user',
                                                      id=user.id)}
 
@@ -78,4 +85,9 @@ def update_user(id):
         return bad_request('please use a different email address')
     user.from_dict(data, new_user=False)
     db.session.commit()
+    posthog_client = current_app.extensions.get('posthog')
+    if posthog_client:
+        posthog_client.capture('profile_updated', properties={
+            'update_method': 'api',
+        })
     return user.to_dict()

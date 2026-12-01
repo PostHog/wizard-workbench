@@ -49,6 +49,13 @@ def export_posts(user_id):
             attachments=[('posts.json', 'application/json',
                           json.dumps({'posts': data}, indent=4))],
             sync=True)
+        posthog_client = app.extensions.get('posthog')
+        if posthog_client:
+            posthog_client.capture(
+                'post_export_completed',
+                distinct_id=str(user.id),
+                properties={'post_count': total_posts},
+            )
     except Exception:
         _set_task_progress(100)
         app.logger.error('Unhandled exception', exc_info=sys.exc_info())
