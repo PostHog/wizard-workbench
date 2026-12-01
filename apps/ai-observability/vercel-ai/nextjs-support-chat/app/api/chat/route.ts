@@ -2,6 +2,7 @@ import { openai } from '@ai-sdk/openai'
 import { generateText, stepCountIs, tool } from 'ai'
 import { z } from 'zod'
 
+import { posthogSpanProcessor } from '@/instrumentation'
 import { lookupOrder } from '@/lib/orders'
 
 export async function POST(req: Request): Promise<Response> {
@@ -23,7 +24,20 @@ export async function POST(req: Request): Promise<Response> {
             }),
         },
         stopWhen: stepCountIs(3),
+        experimental_telemetry: {
+            isEnabled: true,
+            functionId: 'support-chat',
+            metadata: {
+                posthog_distinct_id: userId,
+                $ai_session_id: threadId,
+                environment: process.env.NODE_ENV ?? 'development',
+            },
+        },
     })
+
+    if (posthogSpanProcessor) {
+        await posthogSpanProcessor.forceFlush().catch(() => {})
+    }
 
     return Response.json({ answer: text, userId, threadId })
 }
