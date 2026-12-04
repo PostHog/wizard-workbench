@@ -3,6 +3,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import toast from '../../../services/toast';
 import api from '../../../services/api';
 import NavigationService from '../../../services/navigation';
+import { posthog } from '../../../config/posthog';
+import { posthogLog } from '../../../services/posthogLogger';
 import { DEMO_TOKEN, isDemoMode, demoPermissions } from '../../../services/demoData';
 
 import {
@@ -41,6 +43,10 @@ export function* signIn({ payload }) {
     if (email === 'demo@test.com' && password === 'demo') {
       yield call([AsyncStorage, 'setItem'], '@Omni:token', DEMO_TOKEN);
       yield put(signInSuccess(DEMO_TOKEN));
+      // The auth response does not expose a stable user id, so email is the only available fallback.
+      posthog?.identify(email, { email });
+      posthog?.capture('sign_in_succeeded', { authentication_method: 'demo' });
+      posthogLog.info('authentication completed', { authentication_method: 'demo' });
       // Grant all permissions immediately in demo mode
       yield put(getPermissionsSuccess(demoPermissions.roles, demoPermissions.permissions));
       toast.showSuccess('Welcome to demo mode!');
@@ -53,13 +59,22 @@ export function* signIn({ payload }) {
     yield call([AsyncStorage, 'setItem'], '@Omni:token', response.data.token);
 
     yield put(signInSuccess(response.data.token));
+    // The auth response does not expose a stable user id, so email is the only available fallback.
+    posthog?.identify(email, { email });
+    posthog?.capture('sign_in_succeeded', { authentication_method: 'api' });
+    posthogLog.info('authentication completed', { authentication_method: 'api' });
     NavigationService.navigate('Main');
   } catch (err) {
+    posthog?.capture('sign_in_failed');
+    posthogLog.warn('authentication failed', { failure_stage: 'sign_in' });
     toast.showError('Invalid credentials');
   }
 }
 
 export function* signOut() {
+  posthogLog.info('authenticated session ended');
+  posthog?.capture('signed_out');
+  posthog?.reset();
   yield call([AsyncStorage, 'clear']);
   NavigationService.reset('SignIn');
 }
