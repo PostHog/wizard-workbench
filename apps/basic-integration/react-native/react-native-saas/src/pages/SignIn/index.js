@@ -1,5 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { useDispatch } from 'react-redux';
+import { usePostHog } from 'posthog-react-native';
 
 import {
   View,
@@ -16,6 +17,7 @@ import styles from './styles';
 
 export default function SignIn() {
   const dispatch = useDispatch();
+  const posthog = usePostHog();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -23,6 +25,7 @@ export default function SignIn() {
   let refPassword = useRef(null);
 
   function handleSubmit() {
+    posthog?.capture('sign_in_submitted');
     dispatch(signInRequest(email, password));
   }
 

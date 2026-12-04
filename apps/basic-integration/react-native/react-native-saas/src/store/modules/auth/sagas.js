@@ -15,9 +15,10 @@ import { selectTeam } from '../teams/actions';
 
 export function* init() {
   const token = yield call([AsyncStorage, 'getItem'], '@Omni:token');
+  const email = yield call([AsyncStorage, 'getItem'], '@Omni:email');
 
   if (token) {
-    yield put(signInSuccess(token));
+    yield put(signInSuccess(token, email));
     // Grant permissions immediately in demo mode
     if (isDemoMode(token)) {
       yield put(getPermissionsSuccess(demoPermissions.roles, demoPermissions.permissions));
@@ -40,7 +41,8 @@ export function* signIn({ payload }) {
     // Demo mode - login with demo@test.com / demo
     if (email === 'demo@test.com' && password === 'demo') {
       yield call([AsyncStorage, 'setItem'], '@Omni:token', DEMO_TOKEN);
-      yield put(signInSuccess(DEMO_TOKEN));
+      yield call([AsyncStorage, 'setItem'], '@Omni:email', email);
+      yield put(signInSuccess(DEMO_TOKEN, email));
       // Grant all permissions immediately in demo mode
       yield put(getPermissionsSuccess(demoPermissions.roles, demoPermissions.permissions));
       toast.showSuccess('Welcome to demo mode!');
@@ -51,8 +53,9 @@ export function* signIn({ payload }) {
     const response = yield call(api.post, 'sessions', { email, password });
 
     yield call([AsyncStorage, 'setItem'], '@Omni:token', response.data.token);
+    yield call([AsyncStorage, 'setItem'], '@Omni:email', email);
 
-    yield put(signInSuccess(response.data.token));
+    yield put(signInSuccess(response.data.token, email));
     NavigationService.navigate('Main');
   } catch (err) {
     toast.showError('Invalid credentials');

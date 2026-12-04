@@ -4,6 +4,7 @@ const INITIAL_STATE = {
   authChecked: false,
   signedIn: false,
   token: null,
+  email: null,
   roles: [],
   permissions: [],
 };
@@ -17,11 +18,13 @@ export default function auth(state = INITIAL_STATE, action) {
       }
       case '@auth/SIGN_IN_SUCCESS': {
         draft.token = action.payload.token;
+        draft.email = action.payload.email;
         draft.signedIn = true;
         break;
       }
       case '@auth/SIGN_OUT': {
         draft.token = null;
+        draft.email = null;
         draft.signedIn = false;
         break;
       }

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
+import { usePostHog } from 'posthog-react-native';
 import { View, TouchableOpacity, Image, Text } from 'react-native';
 
 import { getTeamsRequest, selectTeam } from '~/store/modules/teams/actions';
@@ -11,6 +12,7 @@ import styles from './styles';
 
 export default function TeamSwitcher() {
   const dispatch = useDispatch();
+  const posthog = usePostHog();
   const teams = useSelector(state => state.teams);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
@@ -27,6 +29,7 @@ export default function TeamSwitcher() {
             key={team.id}
             style={styles.teamContainer}
             onPress={() => {
+              posthog?.capture('team_selected');
               dispatch(selectTeam(team));
             }}
           >
@@ -56,6 +59,7 @@ export default function TeamSwitcher() {
         <TouchableOpacity
           style={styles.signOut}
           onPress={() => {
+            posthog?.capture('user_signed_out');
             dispatch(signOut());
           }}
         >

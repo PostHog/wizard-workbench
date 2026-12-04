@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useDispatch } from 'react-redux';
+import { usePostHog } from 'posthog-react-native';
 import PropTypes from 'prop-types';
 
 import { Text, TextInput, TouchableOpacity } from 'react-native';
@@ -12,9 +13,11 @@ import styles from './styles';
 
 export default function NewTeam({ visible, onRequestClose }) {
   const dispatch = useDispatch();
+  const posthog = usePostHog();
   const [newTeam, setNewTeam] = useState('');
 
   function handleSubmit() {
+    posthog?.capture('team_creation_submitted');
     dispatch(createTeamRequest(newTeam));
     setNewTeam('');
     onRequestClose();

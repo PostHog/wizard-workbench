@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, TouchableOpacity, Text, Modal } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSelector, useDispatch } from 'react-redux';
+import { usePostHog } from 'posthog-react-native';
 
 import TeamSwitcher from '../../components/TeamSwitcher';
 import Projects from '../../components/Projects';
@@ -12,6 +13,7 @@ import styles from './styles';
 
 export default function Main() {
   const dispatch = useDispatch();
+  const posthog = usePostHog();
   const [leftOpen, setLeftOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(false);
   const activeTeam = useSelector(state => state.teams.active);
@@ -38,7 +40,10 @@ export default function Main() {
             </TouchableOpacity>
             <TouchableOpacity
               hitSlop={{ top: 5, bottom: 5, left: 10, right: 10 }}
-              onPress={() => dispatch(signOut())}
+              onPress={() => {
+                posthog?.capture('user_signed_out');
+                dispatch(signOut());
+              }}
             >
               <Text style={{ fontSize: 20, color: '#fff' }}>⎋</Text>
             </TouchableOpacity>

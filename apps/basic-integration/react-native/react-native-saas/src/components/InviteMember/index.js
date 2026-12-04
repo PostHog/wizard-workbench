@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useDispatch } from 'react-redux';
+import { usePostHog } from 'posthog-react-native';
 import PropTypes from 'prop-types';
 
 import { Text, TextInput, TouchableOpacity } from 'react-native';
@@ -12,9 +13,11 @@ import styles from './styles';
 
 export default function InviteMember({ visible, onRequestClose }) {
   const dispatch = useDispatch();
+  const posthog = usePostHog();
   const [email, setEmail] = useState('');
 
   function handleSubmit() {
+    posthog?.capture('member_invite_submitted');
     dispatch(inviteMemberRequest(email));
     setEmail('');
     onRequestClose();

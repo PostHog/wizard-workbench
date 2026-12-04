@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useDispatch } from 'react-redux';
+import { usePostHog } from 'posthog-react-native';
 import PropTypes from 'prop-types';
 
 import { View, Text, TouchableOpacity, Switch } from 'react-native';
@@ -13,6 +14,7 @@ import styles from './styles';
 
 export default function RoleUpdater({ visible, onRequestClose, member }) {
   const dispatch = useDispatch();
+  const posthog = usePostHog();
   const [roles, setRoles] = useState([]);
 
   useEffect(() => {
@@ -32,6 +34,9 @@ export default function RoleUpdater({ visible, onRequestClose, member }) {
       ? [...member.roles, role]
       : member.roles.filter(memberRole => memberRole.id !== role.id);
 
+    posthog?.capture('member_roles_updated', {
+      assigned_role_count: roles.length,
+    });
     dispatch(updateMemberRequest(member.id, roles));
     onRequestClose();
   }
