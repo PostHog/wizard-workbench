@@ -8,6 +8,7 @@ import { Spinner } from "@/components/Spinner";
 import type { Item } from "@/shared/types";
 import { getItemDetails } from "@/api/endpoints";
 import { ITEMS_PER_PAGE } from "@/constants/pagination";
+import { posthog, posthogLogger } from "@/lib/posthog";
 import {
   type StoryType,
   MAP_STORY_TYPE_TO_STORY_ENDPOINTS,
@@ -29,41 +30,70 @@ export const Posts = ({ storyType }: { storyType: StoryType }) => {
   const storyListQuery = useQuery({
     queryKey: ["storyIds", storyType],
     queryFn: async () => {
-      const getItemIds = MAP_STORY_TYPE_TO_STORY_ENDPOINTS[storyType];
-      const res = await getItemIds();
-      const topStories = await res.json();
+      try {
+        const getItemIds = MAP_STORY_TYPE_TO_STORY_ENDPOINTS[storyType];
+        const res = await getItemIds();
+        const topStories = await res.json();
 
-      return topStories;
+        posthogLogger.info("story feed loaded", {
+          story_type: storyType,
+          story_count: topStories.length,
+        });
+
+        return topStories;
+      } catch (error) {
+        posthogLogger.error("story feed request failed", {
+          story_type: storyType,
+          error_type: error instanceof Error ? error.name : "unknown_error",
+        });
+        throw error;
+      }
     },
   });
 
-  const { data, hasNextPage, fetchNextPage, isLoading } = useInfiniteQuery({
-    queryKey: ["storyDetails", storyType],
-    queryFn: async ({ pageParam = 0 }) => {
-      if (!storyListQuery.data) return [];
+  const { data, hasNextPage, fetchNextPage, isLoading, isFetchingNextPage } =
+    useInfiniteQuery({
+      queryKey: ["storyDetails", storyType],
+      queryFn: async ({ pageParam = 0 }) => {
+        if (!storyListQuery.data) return [];
 
-      const pageIds = storyListQuery.data.slice(
-        pageParam,
-        pageParam + ITEMS_PER_PAGE
-      );
-      const detailsResponses = await Promise.all(
-        pageIds.map((id) => getItemDetails(id))
-      );
-      const posts = await Promise.all(
-        detailsResponses.map((res) => res.json())
-      );
+        try {
+          const pageIds = storyListQuery.data.slice(
+            pageParam,
+            pageParam + ITEMS_PER_PAGE
+          );
+          const detailsResponses = await Promise.all(
+            pageIds.map((id) => getItemDetails(id))
+          );
+          const posts = await Promise.all(
+            detailsResponses.map((res) => res.json())
+          );
 
-      return posts;
-    },
-    getNextPageParam: (lastPage, allPages) => {
-      if (!storyListQuery.data) return undefined;
+          posthogLogger.info("story page loaded", {
+            story_type: storyType,
+            page_offset: pageParam,
+            story_count: posts.length,
+          });
 
-      const nextPage = allPages.length * ITEMS_PER_PAGE;
-      return nextPage < storyListQuery.data.length ? nextPage : undefined;
-    },
-    enabled: !!storyListQuery.data,
-    initialPageParam: 0,
-  });
+          return posts;
+        } catch (error) {
+          posthogLogger.error("story page request failed", {
+            story_type: storyType,
+            page_offset: pageParam,
+            error_type: error instanceof Error ? error.name : "unknown_error",
+          });
+          throw error;
+        }
+      },
+      getNextPageParam: (lastPage, allPages) => {
+        if (!storyListQuery.data) return undefined;
+
+        const nextPage = allPages.length * ITEMS_PER_PAGE;
+        return nextPage < storyListQuery.data.length ? nextPage : undefined;
+      },
+      enabled: !!storyListQuery.data,
+      initialPageParam: 0,
+    });
 
   const posts = useMemo(() => {
     return data?.pages
@@ -78,7 +108,10 @@ export const Posts = ({ storyType }: { storyType: StoryType }) => {
       data={posts}
       onEndReachedThreshold={0.5}
       onEndReached={() => {
-        if (hasNextPage) fetchNextPage();
+        if (hasNextPage && !isFetchingNextPage) {
+          posthog?.capture("story_list_extended", { story_type: storyType });
+          fetchNextPage();
+        }
       }}
       contentContainerStyle={{ flexGrow: 1 }}
       renderItem={renderItem}
