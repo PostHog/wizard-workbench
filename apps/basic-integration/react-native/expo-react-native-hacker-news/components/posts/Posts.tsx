@@ -4,6 +4,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
 import { Post } from "@/components/posts/Post";
 import { Spinner } from "@/components/Spinner";
+import { posthogLogger } from "@/lib/posthog-logger";
 
 import type { Item } from "@/shared/types";
 import { getItemDetails } from "@/api/endpoints";
@@ -31,7 +32,14 @@ export const Posts = ({ storyType }: { storyType: StoryType }) => {
     queryFn: async () => {
       const getItemIds = MAP_STORY_TYPE_TO_STORY_ENDPOINTS[storyType];
       const res = await getItemIds();
+
+      if (!res.ok) {
+        posthogLogger.storyFeedRequestFailed(storyType, res.status);
+        throw new Error("Unable to load story feed");
+      }
+
       const topStories = await res.json();
+      posthogLogger.storyFeedLoaded(storyType, topStories.length);
 
       return topStories;
     },
