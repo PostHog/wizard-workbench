@@ -2,12 +2,21 @@ import { takeLatest, call, put, all, select } from 'redux-saga/effects';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import toast from '../../../services/toast';
 import api from '../../../services/api';
+import { posthog } from '../../../config/posthog';
 import { isDemoMode, demoTeams } from '../../../services/demoData';
 
 import { getTeamsSuccess, createTeamSuccess, closeTeamModal } from './actions';
 import { getProjectsRequest } from '../projects/actions';
 import { getMembers } from '../members/sagas';
 import { getPermissions } from '../auth/sagas';
+
+function captureEvent(event, properties) {
+  try {
+    posthog?.capture(event, properties);
+  } catch (error) {
+    console.warn('PostHog event capture failed', error);
+  }
+}
 
 export function* getTeams() {
   const token = yield select(state => state.auth.token);
@@ -34,6 +43,7 @@ export function* createTeam({ payload }) {
       const newTeam = { id: Date.now(), name, slug };
       yield put(createTeamSuccess(newTeam));
       yield put(closeTeamModal());
+      captureEvent('team_created', { creation_mode: 'demo' });
       toast.showSuccess('Team created');
       return;
     }
@@ -42,6 +52,7 @@ export function* createTeam({ payload }) {
 
     yield put(createTeamSuccess(response.data));
     yield put(closeTeamModal());
+    captureEvent('team_created', { creation_mode: 'api' });
 
     toast.showSuccess('Team created');
   } catch (err) {
@@ -53,6 +64,7 @@ export function* selectActiveTeam({ payload }) {
   const { team } = payload;
 
   yield call([AsyncStorage, 'setItem'], '@Omni:team', JSON.stringify(team));
+  captureEvent('team_selected');
 
   yield put(getProjectsRequest());
 }

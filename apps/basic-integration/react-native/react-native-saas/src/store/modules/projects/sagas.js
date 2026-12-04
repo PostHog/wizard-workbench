@@ -1,6 +1,8 @@
 import { takeLatest, call, put, all, select } from 'redux-saga/effects';
 import toast from '../../../services/toast';
 import api from '../../../services/api';
+import { posthog } from '../../../config/posthog';
+import { posthogLogger } from '../../../config/posthogLogger';
 import { isDemoMode, demoProjects } from '../../../services/demoData';
 
 import {
@@ -8,6 +10,14 @@ import {
   createProjectSuccess,
   closeProjectModal,
 } from './actions';
+
+function captureEvent(event, properties) {
+  try {
+    posthog?.capture(event, properties);
+  } catch (error) {
+    console.warn('PostHog event capture failed', error);
+  }
+}
 
 export function* getProjects() {
   const token = yield select(state => state.auth.token);
@@ -35,6 +45,8 @@ export function* createProject({ payload }) {
       const newProject = { id: Date.now(), title };
       yield put(createProjectSuccess(newProject));
       yield put(closeProjectModal());
+      captureEvent('project_created', { creation_mode: 'demo' });
+      posthogLogger.info('project creation completed', { creation_mode: 'demo' });
       toast.showSuccess('Project created');
       return;
     }
@@ -43,6 +55,8 @@ export function* createProject({ payload }) {
 
     yield put(createProjectSuccess(response.data));
     yield put(closeProjectModal());
+    captureEvent('project_created', { creation_mode: 'api' });
+    posthogLogger.info('project creation completed', { creation_mode: 'api' });
 
     toast.showSuccess('Project created');
   } catch (err) {
